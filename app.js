@@ -429,6 +429,7 @@ function viewRect(){
 }
 async function renderView(){
   if(!S.page) return;
+  if(G.active) return;   // أثناء اللمس بنحوّل الصورة بس، مفيش إعادة رسم
   const tok = ++viewTok;
   const v = viewRect();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -441,12 +442,10 @@ async function renderView(){
   const ctx = cvv.getContext('2d');
   ctx.setTransform(1,0,0,1,0,0);
   const dark = isDarkTint((S.page && S.page.tint) || 'white');
-  ctx.fillStyle = dark ? tintOf('dark').bg : '#e9e2d4';
-  ctx.fillRect(0,0,W,H);
   const base = document.createElement('canvas');
   base.width = W; base.height = H;
   const bx = base.getContext('2d');
-  bx.fillStyle = dark ? tintOf('dark').bg : '#fff';
+  bx.fillStyle = dark ? tintOf('dark').bg : '#e9e2d4';
   bx.fillRect(0,0,W,H);
   try{
     if(S.page.kind === 'pdf' && S.pdf){
@@ -1777,22 +1776,45 @@ function gestureBegin(){
   G.d0 = gDist(); G.z0 = S.vz || 1;
   G.mid0 = gMid();
   G.p0 = screenToPage(G.mid0.x, G.mid0.y);
+  // الصورة اللي على الشاشة دلوقتي هي المرجع: بنحوّلها بس، من غير إعادة رسم
+  G.snap = {s: (S.baseScale || 0.25) * (S.vz || 1), vx: S.vx, vy: S.vy, vz: S.vz || 1};
+  viewTok++;                       // أي رسم قديم في الطريق يتلغي
+  const cvv = cv.view;
+  if(cvv){ cvv.style.transformOrigin = '50% 50%'; }
 }
 function gestureMove(){
   if(!G.active || G.pts.size < 2 || !G.p0) return;
-  const v = viewRect();
+  const st = $('stage').getBoundingClientRect();
   const scale = gDist() / (G.d0 || 1);
   S.vz = clamp((G.z0 || 1) * scale, 1, 8);
   const mid = gMid();
   const s2 = (S.baseScale || 0.25) * S.vz;
-  S.vx = G.p0.x - (mid.x - v.st.left - v.st.width/2) / s2;
-  S.vy = G.p0.y - (mid.y - v.st.top - v.st.height/2) / s2;
-  fitPage();
+  // النقطة اللي تحت صوابعها تفضل هي هي بالظبط
+  S.vx = G.p0.x - (mid.x - st.left - st.width/2) / s2;
+  S.vy = G.p0.y - (mid.y - st.top - st.height/2) / s2;
+  gestureTransform();
+}
+function gestureTransform(){
+  const cvv = cv.view;
+  if(!cvv || !G.snap) return;
+  const s0 = G.snap.s || 1;
+  const s1 = (S.baseScale || 0.25) * (S.vz || 1);
+  const r = s1 / s0;
+  const tx = (G.snap.vx - S.vx) * s1;
+  const ty = (G.snap.vy - S.vy) * s1;
+  cvv.style.transform = 'translate(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px) scale(' + r.toFixed(5) + ')';
 }
 function gestureEnd(){
+  const wasActive = G.active;
   G.pts.clear();
   G.active = false;
   G.p0 = null;
+  if(wasActive){
+    const cvv = cv.view;
+    if(cvv) cvv.style.transform = 'none';
+    G.snap = null;
+    fitPage();          // رسمة واحدة حادة بالمقاس الجديد
+  }
 }
 function onInkDown(ev){
   if(!S.page || S.trMode) return;

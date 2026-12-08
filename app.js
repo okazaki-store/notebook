@@ -5,7 +5,7 @@
    ============================================================ */
 
 const CANON_W = 1400;
-const PALETTE = ['#1f1f24','#5b5f66','#c0392b','#e05b3f','#e8952f','#f0c93c','#4f9a4f','#1f6f5c','#2f6fb5','#3b3fa0','#8a4fa8','#d9538a','#8a5a2b'];
+const PALETTE = ['#1f1f24','#5b5f66','#c0392b','#e05b3f','#e8952f','#f0c93c','#4f9a4f','#1f6f5c','#2f6fb5','#3b3fa0','#8a4fa8','#d9538a','#8a5a2b','#ffffff','#d8d8e0'];
 const SIZES = [5,9,15,24];
 const HL_SIZES = [34,50,70];
 
@@ -110,10 +110,13 @@ async function renderLibrary(){
     card.dataset.id = d.id;
     const pages = d.order ? d.order.length : 0;
     const kind = d.kind === 'pdf' ? 'ملف PDF' : (d.kind === 'photo' ? 'صورة' : 'دفتر');
+    const cvv = COVERS.find(c=>c.key === (d.cover || 'clay')) || COVERS[0];
+    card.style.setProperty('--cv1', cvv.c1);
+    card.style.setProperty('--cv2', cvv.c2);
     card.innerHTML =
       (d.thumb
         ? '<img class="doc-thumb" alt="" src="' + d.thumb + '">'
-        : '<div class="doc-thumb empty"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg></div>') +
+        : '<div class="doc-thumb empty" style="' + (d.paperImgKey ? '' : paperCSS(d.paper || 'lined', d.tint || 'white')) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg></div>') +
       '<div class="doc-meta"><span class="doc-name"></span><span class="doc-sub"></span></div>' +
       '<button class="doc-more" type="button" aria-label="خيارات">⋯</button>';
     card.querySelector('.doc-name').textContent = d.title || 'بدون اسم';
@@ -220,13 +223,52 @@ async function addPhotoToDoc(file){
   }
 }
 
-async function newBlankDoc(paper){
+async function shrinkImage(file, maxW){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await loadImg(url);
+    const scale = Math.min(1, maxW / img.naturalWidth);
+    const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0,0,w,h);
+    g.drawImage(img, 0, 0, w, h);
+    return await new Promise(res => c.toBlob(b => res(b), 'image/jpeg', 0.82));
+  } finally { URL.revokeObjectURL(url); }
+}
+function loadImg(src){
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = rej;
+    im.src = src;
+  });
+}
+async function newBlankDoc(opts){
+  opts = opts || {};
   const id = uid();
   const pid = id + '#0';
-  await dbPut('pages', {pid, docId:id, kind:'blank', src:0, w:CANON_W, h:Math.round(CANON_W*1.4142), strokes:[], stickers:[], images:[], paper: paper || 'lined'});
-  const doc = {id, title:'صفحة فاضية', kind:'blank', order:[pid], createdAt:Date.now(), updatedAt:Date.now(), lastPage:0, thumb:null};
+  const pattern = opts.paper || 'lined';
+  const tint = opts.tint || 'white';
+  const doc = {id, title: (opts.title || 'دفتر جديد').trim() || 'دفتر جديد', kind:'blank', order:[pid],
+               createdAt:Date.now(), updatedAt:Date.now(), lastPage:0, thumb:null,
+               cover: opts.cover || 'clay', paper: pattern, tint: tint};
+  if(opts.paperFile){
+    try{
+      const blob = await shrinkImage(opts.paperFile, 1400);
+      if(blob){
+        await dbPut('blobs', {id:'paper:' + id, data: blob, type:'image/jpeg'});
+        doc.paperImgKey = 'paper:' + id;
+        doc.paper = 'image';
+      }
+    }catch(e){ console.error(e); toast('الصورة مش راضية تتحفظ، هنفتح بورق عادي'); }
+  }
+  await dbPut('pages', {pid, docId:id, kind:'blank', src:0, w:CANON_W, h:Math.round(CANON_W*1.4142),
+                        strokes:[], stickers:[], images:[], paper: doc.paper, tint: tint});
   await dbPut('docs', doc);
   await openDoc(id);
+  if(isDarkTint(tint)){ S.color = '#ffffff'; syncColors(); setTool('pen'); }
 }
 
 /* ---------------- فتح الدفتر ---------------- */
@@ -235,6 +277,15 @@ async function openDoc(id){
   if(!doc) return;
   S.doc = doc;
   S.pdf = null;
+  S.paperImg = null;
+  if(doc.paperImgKey){
+    const pr = await dbGet('blobs', doc.paperImgKey);
+    if(pr && pr.data){
+      const u = URL.createObjectURL(pr.data);
+      try{ S.paperImg = await loadImg(u); }catch(e){ console.error(e); }
+      setTimeout(()=>URL.revokeObjectURL(u), 20000);
+    }
+  }
   if(doc.kind === 'pdf'){
     const rec = await dbGet('blobs', 'pdf:' + doc.id);
     if(rec){
@@ -265,6 +316,8 @@ async function goPage(i){
   rec.stickers = rec.stickers || [];
   rec.images = rec.images || [];
   S.page = rec;
+  const stageEl = $('stage');
+  if(stageEl) stageEl.classList.toggle('dark', isDarkTint(rec.tint || (S.doc && S.doc.tint) || 'white'));
   S.strokes = rec.strokes;
   S.stickers = rec.stickers;
   S.undo = [];
@@ -316,7 +369,7 @@ async function drawBackground(){
     rec.w = CANON_W;
     rec.h = Math.round(CANON_W*1.4142);
     cv.bg.width = rec.w; cv.bg.height = rec.h;
-    g.fillStyle = '#fff'; g.fillRect(0,0,rec.w,rec.h);
+    drawPaper(g, rec);
   }
 }
 
@@ -629,14 +682,15 @@ function renderZoom(){
   if(cv.zoom.width !== W || cv.zoom.height !== H){ cv.zoom.width = W; cv.zoom.height = H; }
   const ctx = cv.zoom.getContext('2d');
   const sw = g.halfW*2, sh = g.halfH*2;
+  const dark = isDarkTint((S.page && S.page.tint) || 'white');
   ctx.setTransform(1,0,0,1,0,0);
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = dark ? tintOf('dark').bg : '#fff';
   ctx.fillRect(0,0,W,H);
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(cv.bg, g.x0, g.y0, sw, sh, 0, 0, W, H);
   ctx.drawImage(cv.st, g.x0, g.y0, sw, sh, 0, 0, W, H);
-  ctx.globalAlpha = .42;
-  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = dark ? .34 : .42;
+  ctx.globalCompositeOperation = dark ? 'screen' : 'multiply';
   ctx.drawImage(cv.hl, g.x0, g.y0, sw, sh, 0, 0, W, H);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
@@ -648,7 +702,79 @@ function renderZoom(){
   ctx.lineTo(W, H*0.66);
   ctx.stroke();
   positionZoomMap();
+  scheduleZoomCrisp(g, W, H, dark);
 }
+
+/* إعادة رسم حادة عند التكبير العالي: الورق والخطوط من البيانات مش من صورة مكبّرة */
+let zoomCrispT = 0, zoomCrispTok = 0;
+function scheduleZoomCrisp(g, W, H, dark){
+  if((S.zoomZ || 1) < 2.2) return;
+  clearTimeout(zoomCrispT);
+  const tok = ++zoomCrispTok;
+  zoomCrispT = setTimeout(()=>{ renderZoomCrisp(g, W, H, dark, tok); }, 190);
+}
+async function renderZoomCrisp(g, W, H, dark, tok){
+  if(!S.page || !S.zoomOn || tok !== zoomCrispTok) return;
+  const px = W / (g.halfW*2);
+  const base = document.createElement('canvas');
+  base.width = W; base.height = H;
+  const bx = base.getContext('2d');
+  bx.fillStyle = dark ? tintOf('dark').bg : '#fff';
+  bx.fillRect(0,0,W,H);
+  try{
+    if(S.page.kind === 'pdf' && S.pdf){
+      const pg = await S.pdf.getPage(S.page.src + 1);
+      const v0 = pg.getViewport({scale:1});
+      const k = (CANON_W / v0.width) * px;
+      const vp = pg.getViewport({scale:k});
+      bx.setTransform(1,0,0,1,-g.x0*px,-g.y0*px);
+      await pg.render({canvasContext: bx, viewport: vp}).promise;
+      bx.setTransform(1,0,0,1,0,0);
+    }else{
+      bx.setTransform(px,0,0,px,-g.x0*px,-g.y0*px);
+      drawPaper(bx, S.page);
+      bx.setTransform(1,0,0,1,0,0);
+    }
+    if(tok !== zoomCrispTok) return;
+    const imgCtx = base.getContext('2d');
+    imgCtx.setTransform(px,0,0,px,-g.x0*px,-g.y0*px);
+    for(const im of (S.page.images||[])){
+      const img = imgCache.get(im.blobId);
+      if(img) imgCtx.drawImage(img, im.x, im.y, im.w, im.h);
+    }
+    for(const sk of S.stickers) drawSticker(imgCtx, sk, sk.x, sk.y, sk.size);
+    const hl = document.createElement('canvas');
+    hl.width = W; hl.height = H;
+    const hx = hl.getContext('2d');
+    hx.setTransform(px,0,0,px,-g.x0*px,-g.y0*px);
+    const ink = document.createElement('canvas');
+    ink.width = W; ink.height = H;
+    const ix = ink.getContext('2d');
+    ix.setTransform(px,0,0,px,-g.x0*px,-g.y0*px);
+    for(const st of S.strokes){
+      if(st.tool === 'highlighter') paintStroke(hx, st); else paintStroke(ix, st);
+    }
+    if(tok !== zoomCrispTok) return;
+    const ctx = cv.zoom.getContext('2d');
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.fillStyle = dark ? tintOf('dark').bg : '#fff';
+    ctx.fillRect(0,0,W,H);
+    ctx.drawImage(base, 0, 0);
+    ctx.globalAlpha = dark ? .34 : .42;
+    ctx.globalCompositeOperation = dark ? 'screen' : 'multiply';
+    ctx.drawImage(hl, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(ink, 0, 0);
+    ctx.strokeStyle = 'rgba(47,93,80,.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, H*0.66);
+    ctx.lineTo(W, H*0.66);
+    ctx.stroke();
+  }catch(e){ console.error(e); }
+}
+
 function positionZoomMap(){
   const m = $('zoom-map');
   if(!S.zoomOn || !S.page){ m.classList.add('hidden'); return; }
@@ -686,8 +812,9 @@ function setZoomOn(on){
   }
 }
 function setZoomLevel(z){
-  S.zoomZ = clamp(z, 1.5, 10);
+  S.zoomZ = clamp(z, 1.5, 12);
   $('zoom-level').textContent = (Math.round(S.zoomZ*10)/10) + '×';
+  $('zoom-level').title = 'دوس للتكبير الأقصى';
   renderZoom();
 }
 
@@ -1050,13 +1177,24 @@ async function insertPhotoOnPage(file){
    ورق الصفحة
    ============================================================ */
 function drawPaper(g, rec){
-  const paper = rec.paper || 'lined';
-  const step = 46;
-  g.fillStyle = '#fff';
+  const pattern = rec.paper || 'lined';
+  const t = tintOf(rec.tint || 'white');
+  if(pattern === 'image'){
+    g.fillStyle = t.bg; g.fillRect(0,0,rec.w,rec.h);
+    const im = S.paperImg;
+    if(im){
+      const s0 = Math.max(rec.w / im.naturalWidth, rec.h / im.naturalHeight);
+      const w = im.naturalWidth * s0, h = im.naturalHeight * s0;
+      g.drawImage(im, (rec.w - w)/2, (rec.h - h)/2, w, h);
+    }
+    return;
+  }
+  g.fillStyle = t.bg;
   g.fillRect(0,0,rec.w,rec.h);
-  if(paper === 'plain') return;
-  if(paper === 'dots'){
-    g.fillStyle = '#d8e0e8';
+  if(pattern === 'plain') return;
+  const step = pattern === 'wide' ? 64 : (pattern === 'graph' ? 30 : 46);
+  if(pattern === 'dots'){
+    g.fillStyle = t.line;
     for(let y=step;y<rec.h;y+=step){
       for(let x=step;x<rec.w;x+=step){
         g.beginPath(); g.arc(x,y,2.2,0,Math.PI*2); g.fill();
@@ -1064,13 +1202,12 @@ function drawPaper(g, rec){
     }
     return;
   }
-  g.strokeStyle = '#dde6ee';
+  g.strokeStyle = t.line;
   g.lineWidth = 2;
   for(let y=step;y<rec.h;y+=step){
     g.beginPath(); g.moveTo(0,y); g.lineTo(rec.w,y); g.stroke();
   }
-  if(paper === 'grid'){
-    g.strokeStyle = '#e6eef5';
+  if(pattern === 'grid' || pattern === 'graph'){
     for(let x=step;x<rec.w;x+=step){
       g.beginPath(); g.moveTo(x,0); g.lineTo(x,rec.h); g.stroke();
     }
@@ -1241,8 +1378,34 @@ function drawLassoPath(){
   ctx.restore();
 }
 
+/* ===== رفض راحة اليد ===== */
+const PALM = {penDown:false, lastPenAt:0, lastTouchAt:0, rejected:0, why:'', drawn:0};
+window.PALM = PALM;
+function abortStroke(){
+  if(cur && cur.stroke){
+    const i = S.strokes.indexOf(cur.stroke);
+    if(i >= 0 && cur.stroke.pts.length < 6) S.strokes.splice(i,1);
+  }
+  cur = null; activePointer = null;
+  try{ redrawAll(); }catch(e){}
+  scheduleSave();
+}
+function palmVerdict(ev){
+  const now = performance.now();
+  const t = ev.pointerType || 'mouse';
+  if(t === 'pen'){ PALM.penDown = true; PALM.lastPenAt = now; return 'ok'; }
+  if(t === 'mouse') return 'ok';
+  if(PALM.penDown || (now - PALM.lastPenAt) < 700){ PALM.rejected++; PALM.why = 'pen-near'; return 'no'; }
+  const w = ev.width || 0, h = ev.height || 0;
+  if(Math.max(w, h) >= 30){ PALM.rejected++; PALM.why = 'big-contact'; return 'no'; }
+  if(ev.isPrimary === false){ PALM.rejected++; PALM.why = 'secondary'; return 'no'; }
+  if(activePointer !== null && (now - PALM.lastTouchAt) < 160){ abortStroke(); PALM.rejected += 2; PALM.why = 'multitouch'; return 'no'; }
+  PALM.lastTouchAt = now;
+  return 'ok';
+}
 function onInkDown(ev){
   if(!S.page || S.trMode) return;
+  if(palmVerdict(ev) === 'no') return;
   if(activePointer !== null) return;
   if(S.zoomOn){
     activePointer = ev.pointerId;
@@ -1328,6 +1491,7 @@ function onInkMove(ev){
 }
 
 function onInkUp(ev){
+  if((ev.pointerType || '') === 'pen'){ PALM.penDown = false; PALM.lastPenAt = performance.now(); }
   if(activePointer !== ev.pointerId) return;
   activePointer = null;
   if(S.zoomOn) return;
@@ -1370,7 +1534,9 @@ function onInkUp(ev){
 }
 
 function onZoomDown(ev){
-  if(activePointer !== null || !S.page) return;
+  if(!S.page) return;
+  if(palmVerdict(ev) === 'no') return;
+  if(activePointer !== null) return;
   activePointer = ev.pointerId;
   cv.zoom.setPointerCapture(ev.pointerId);
   const p = zoomPoint(ev);
@@ -1384,6 +1550,7 @@ function onZoomMove(ev){
   queueZoomRender();
 }
 function onZoomUp(ev){
+  if((ev.pointerType || '') === 'pen'){ PALM.penDown = false; PALM.lastPenAt = performance.now(); }
   if(activePointer !== ev.pointerId) return;
   activePointer = null;
   finishStroke();
@@ -1450,12 +1617,43 @@ function buildShapeShelf(box){
     box.appendChild(b);
   }
 }
-const PAPERS = [
+const PAPER_PATTERNS = [
   {key:'plain', label:'سادة'},
-  {key:'lined', label:'مسطر'},
-  {key:'grid', label:'مربعات'},
-  {key:'dots', label:'نقط'}
+  {key:'lined', label:'مسطر ضيق'},
+  {key:'wide',  label:'مسطر واسع'},
+  {key:'grid',  label:'مربعات'},
+  {key:'graph', label:'مربعات صغيرة'},
+  {key:'dots',  label:'نقط'}
 ];
+const TINTS = [
+  {key:'white', label:'أبيض',  bg:'#ffffff', line:'#dbe4ec'},
+  {key:'cream', label:'كريمي', bg:'#fdf7ea', line:'#e8dcc4'},
+  {key:'rose',  label:'وردي',  bg:'#fdf1f0', line:'#efd7d4'},
+  {key:'mint',  label:'نعناعي',bg:'#eef8f2', line:'#d3e8db'},
+  {key:'sky',   label:'سماوي', bg:'#eef4fc', line:'#d5e2f3'},
+  {key:'sand',  label:'رملي',  bg:'#f8f2e7', line:'#e6dbc7'},
+  {key:'dark',  label:'أسود',  bg:'#1c1c20', line:'#3b3b44'}
+];
+const COVERS = [
+  {key:'clay',   label:'طيني',   c1:'#e8b9a3', c2:'#d99b7f'},
+  {key:'rose',   label:'وردي',   c1:'#f2c4cb', c2:'#e3a3ae'},
+  {key:'mint',   label:'نعناعي', c1:'#bfe0cd', c2:'#9dc9b0'},
+  {key:'sky',    label:'سماوي',  c1:'#bcd4ee', c2:'#9bbadc'},
+  {key:'lilac',  label:'بنفسجي', c1:'#d3c7ea', c2:'#b7a6d8'},
+  {key:'honey',  label:'عسلي',   c1:'#f0d79b', c2:'#e2c176'}
+];
+const PAPERS = PAPER_PATTERNS;
+function tintOf(key){ return TINTS.find(t=>t.key===key) || TINTS[0]; }
+function isDarkTint(key){ return tintOf(key).key === 'dark'; }
+function paperCSS(pattern, tintKey){
+  const t = tintOf(tintKey);
+  if(pattern === 'image') return 'background:' + t.bg;
+  if(pattern === 'plain') return 'background:' + t.bg;
+  if(pattern === 'dots') return 'background-color:' + t.bg + ';background-image:radial-gradient(circle,' + t.line + ' 1px,transparent 1.3px);background-size:11px 11px';
+  const gap = pattern === 'wide' ? 17 : (pattern === 'graph' ? 8 : 12);
+  if(pattern === 'lined' || pattern === 'wide') return 'background-color:' + t.bg + ';background-image:repeating-linear-gradient(to bottom,transparent 0 ' + (gap-1) + 'px,' + t.line + ' ' + (gap-1) + 'px ' + gap + 'px)';
+  return 'background-color:' + t.bg + ';background-image:repeating-linear-gradient(to bottom,transparent 0 ' + (gap-1) + 'px,' + t.line + ' ' + (gap-1) + 'px ' + gap + 'px),repeating-linear-gradient(to right,transparent 0 ' + (gap-1) + 'px,' + t.line + ' ' + (gap-1) + 'px ' + gap + 'px)';
+}
 function buildPaperShelf(box){
   for(const pp of PAPERS){
     const b = document.createElement('button');
@@ -1579,6 +1777,93 @@ function askText(title, value, cb){
   $('modal').classList.remove('hidden');
   setTimeout(()=>{ $('modal-input').focus(); $('modal-input').select(); }, 60);
 }
+function openNewNotebook(){
+  resetModal();
+  $('modal-title').textContent = 'دفتر جديد';
+  const nameInp = $('modal-input');
+  nameInp.style.display = '';
+  nameInp.type = 'text';
+  nameInp.value = 'دفتر جديد';
+  nameInp.placeholder = 'اسم الدفتر';
+  const list = $('modal-list');
+  list.innerHTML = '';
+
+  const coverWrap = document.createElement('div');
+  coverWrap.className = 'np-section';
+  coverWrap.innerHTML = '<div class="np-label">لون الغلاف</div>';
+  const coverRow = document.createElement('div');
+  coverRow.className = 'np-covers';
+  let pickedCover = 'clay';
+  for(const cv of COVERS){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'np-cover' + (cv.key === pickedCover ? ' on' : '');
+    b.title = cv.label;
+    b.setAttribute('aria-label', cv.label);
+    b.style.background = 'linear-gradient(160deg,' + cv.c1 + ',' + cv.c2 + ')';
+    b.addEventListener('click', ()=>{
+      pickedCover = cv.key;
+      [...coverRow.children].forEach(c=>c.classList.toggle('on', c === b));
+    });
+    coverRow.appendChild(b);
+  }
+  coverWrap.appendChild(coverRow);
+  list.appendChild(coverWrap);
+
+  const paperWrap = document.createElement('div');
+  paperWrap.className = 'np-section';
+  paperWrap.innerHTML = '<div class="np-label">شكل الورق</div>';
+  const grid = document.createElement('div');
+  grid.className = 'np-grid';
+  let pickedPaper = 'lined', pickedTint = 'white';
+  const tiles = [];
+  for(const tn of TINTS){
+    for(const pt of PAPER_PATTERNS){
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'np-tile';
+      b.setAttribute('aria-label', pt.label + ' ' + tn.label);
+      const pv = document.createElement('span');
+      pv.className = 'np-prev';
+      pv.setAttribute('style', paperCSS(pt.key, tn.key));
+      const cap = document.createElement('span');
+      cap.className = 'np-cap';
+      cap.textContent = pt.label + ' · ' + tn.label;
+      b.appendChild(pv); b.appendChild(cap);
+      b.dataset.pattern = pt.key; b.dataset.tint = tn.key;
+      if(pt.key === pickedPaper && tn.key === pickedTint) b.classList.add('on');
+      b.addEventListener('click', ()=>{
+        pickedPaper = pt.key; pickedTint = tn.key;
+        tiles.forEach(t=>t.classList.toggle('on', t === b));
+      });
+      tiles.push(b);
+      grid.appendChild(b);
+    }
+  }
+  const mine = document.createElement('button');
+  mine.type = 'button';
+  mine.className = 'np-tile np-mine';
+  mine.innerHTML = '<span class="np-prev np-prev-mine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4-4 3 3 3-4 6 6"/><circle cx="9" cy="9" r="1.4"/></svg></span><span class="np-cap">ورق من عندي</span>';
+  mine.addEventListener('click', ()=>{
+    pickFile('image/*', async (file)=>{
+      await newBlankDoc({paper:'image', tint:pickedTint, cover:pickedCover, title:nameInp.value, paperFile:file});
+    });
+  });
+  grid.appendChild(mine);
+  paperWrap.appendChild(grid);
+  list.appendChild(paperWrap);
+
+  const ok = $('modal-ok');
+  ok.style.display = '';
+  ok.textContent = 'افتح الدفتر';
+  ok.onclick = async ()=>{
+    closeModal();
+    await newBlankDoc({paper:pickedPaper, tint:pickedTint, cover:pickedCover, title:nameInp.value});
+  };
+  $('modal').classList.remove('hidden');
+  setTimeout(()=>{ const on = grid.querySelector('.np-tile.on'); if(on) on.scrollIntoView({block:'center'}); }, 60);
+}
+
 function askChoice(title, items, cb){
   resetModal();
   $('modal-title').textContent = title;
@@ -1642,6 +1927,13 @@ function wire(){
   $('shelf-close').addEventListener('click', closeShelf);
 
   $('zoom-in').addEventListener('click', ()=> setZoomLevel(S.zoomZ + 1));
+  $('zoom-level').addEventListener('click', ()=>{
+    const steps = [4, 8, 12];
+    const nxt = steps.find(v => v > S.zoomZ + 0.2);
+    setZoomLevel(nxt || 12);
+    toast('تكبير ' + (Math.round(S.zoomZ*10)/10) + '×');
+  });
+  $('zoom-level').style.cursor = 'pointer';
   $('zoom-out').addEventListener('click', ()=> setZoomLevel(S.zoomZ - 1));
 
   $('btn-back').addEventListener('click', backToLibrary);
@@ -1658,7 +1950,7 @@ function wire(){
     ev.target.value = '';
     if(f) newPhotoDoc(f);
   });
-  $('btn-blank').addEventListener('click', ()=> askChoice('نوع الورق', PAPERS, (paper)=> newBlankDoc(paper)));
+  $('btn-blank').addEventListener('click', openNewNotebook);
 
   $('sheet-rename').addEventListener('click', ()=>{
     const id = sheetId;

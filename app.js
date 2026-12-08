@@ -19,6 +19,7 @@ const S = {
   strokes:[], stickers:[], undo:[], redo:[],
   tool:'pen', color:PALETTE[0], sizeIdx:1, hlIdx:1, style:'solid',
   scale:1, zoomOn:false, zoomZ:4, zoomX:0, zoomY:0,
+  vz:1, vx:0, vy:0, baseScale:1,
   trMode:false, drawing:null, dragSt:null, dirty:false, saveT:null, loading:false
 };
 
@@ -384,20 +385,132 @@ function sizeLayers(){
 function fitPage(){
   const rec = S.page;
   if(!rec) return;
-  const r = $('stage').getBoundingClientRect();
-  const availW = r.width - 16;
-  const availH = r.height - 16;
+  const st = $('stage').getBoundingClientRect();
+  const availW = st.width - 16;
+  const availH = st.height - 16;
   if(availW <= 0 || availH <= 0) return;
   const k = Math.min(availW/rec.w, availH/rec.h);
+  S.baseScale = k;
+  if(!S.vz) S.vz = 1;
+  if(!S.vx) S.vx = rec.w/2;
+  if(!S.vy) S.vy = rec.h/2;
+  const s2 = k * S.vz;
+  S.scale = s2;
   const wrap = $('page-wrap');
-  wrap.style.width = Math.floor(rec.w*k) + 'px';
-  wrap.style.height = Math.floor(rec.h*k) + 'px';
-  S.scale = k;
+  wrap.style.width = rec.w + 'px';
+  wrap.style.height = rec.h + 'px';
+  const dx = st.width/2 - S.vx*s2;
+  const dy = st.height/2 - S.vy*s2;
+  wrap.style.transformOrigin = '0 0';
+  wrap.style.transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + s2 + ')';
   const tl = $('text-layer');
   tl.style.width = rec.w + 'px';
   tl.style.height = rec.h + 'px';
-  tl.style.transform = 'scale(' + k + ')';
-  positionZoomMap();
+  tl.style.transform = 'scale(1)';
+  renderView();
+}
+
+/* ===== عرض الصفحة بجودة كاملة عند أي تكبير ===== */
+let viewRAF = 0, viewTok = 0;
+function queueView(){
+  if(viewRAF) return;
+  viewRAF = requestAnimationFrame(()=>{ viewRAF = 0; renderView(); });
+}
+function viewRect(){
+  const rec = S.page || {w:CANON_W, h:CANON_W*1.4142};
+  const st = $('stage').getBoundingClientRect();
+  const s2 = Math.max(0.02, (S.baseScale || 0.25) * (S.vz || 1));
+  const w = st.width / s2, h = st.height / s2;
+  let x0 = (S.vx || rec.w/2) - w/2;
+  let y0 = (S.vy || rec.h/2) - h/2;
+  x0 = clamp(x0, -w*0.35, Math.max(-w*0.35, rec.w - w*0.65));
+  y0 = clamp(y0, -h*0.35, Math.max(-h*0.35, rec.h - h*0.65));
+  return {st, s:s2, x0, y0, w, h};
+}
+async function renderView(){
+  if(!S.page) return;
+  const tok = ++viewTok;
+  const v = viewRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.max(1, Math.round(v.st.width * dpr));
+  const H = Math.max(1, Math.round(v.st.height * dpr));
+  const cvv = cv.view;
+  if(!cvv) return;
+  if(cvv.width !== W || cvv.height !== H){ cvv.width = W; cvv.height = H; }
+  const px = W / v.w;
+  const ctx = cvv.getContext('2d');
+  ctx.setTransform(1,0,0,1,0,0);
+  const dark = isDarkTint((S.page && S.page.tint) || 'white');
+  ctx.fillStyle = dark ? tintOf('dark').bg : '#e9e2d4';
+  ctx.fillRect(0,0,W,H);
+  const base = document.createElement('canvas');
+  base.width = W; base.height = H;
+  const bx = base.getContext('2d');
+  bx.fillStyle = dark ? tintOf('dark').bg : '#fff';
+  bx.fillRect(0,0,W,H);
+  try{
+    if(S.page.kind === 'pdf' && S.pdf){
+      const pg = await S.pdf.getPage(S.page.src + 1);
+      const v0 = pg.getViewport({scale:1});
+      const k = (CANON_W / v0.width) * px;
+      const vp = pg.getViewport({scale:k});
+      const off = document.createElement('canvas');
+      off.width = Math.max(1, Math.ceil(vp.width));
+      off.height = Math.max(1, Math.ceil(vp.height));
+      const offc = off.getContext('2d');
+      await pg.render({canvasContext: offc, viewport: vp}).promise;
+      bx.setTransform(1,0,0,1,0,0);
+      bx.drawImage(off, -v.x0*px, -v.y0*px);
+    }else if(S.page.kind === 'photo' && S.page.blobId){
+      const brec = await dbGet('blobs', S.page.blobId);
+      const im = brec ? await loadImage(blobOf(brec)) : null;
+      bx.setTransform(1,0,0,1,-v.x0*px,-v.y0*px);
+      if(im) bx.drawImage(im, 0, 0, S.page.w, S.page.h);
+      bx.setTransform(1,0,0,1,0,0);
+    }else{
+      bx.setTransform(px,0,0,px,-v.x0*px,-v.y0*px);
+      drawPaper(bx, S.page);
+      bx.setTransform(1,0,0,1,0,0);
+    }
+  }catch(e){ console.error(e); }
+  if(tok !== viewTok) return;
+  const ic = base.getContext('2d');
+  ic.setTransform(px,0,0,px,-v.x0*px,-v.y0*px);
+  for(const im of (S.page.images||[])){
+    const img = imgCache.get(im.blobId);
+    if(img) ic.drawImage(img, im.x, im.y, im.w, im.h);
+  }
+  for(const sk of (S.stickers||[])) drawSticker(ic, sk, sk.x, sk.y, sk.size);
+  const hl = document.createElement('canvas'); hl.width = W; hl.height = H;
+  const hx = hl.getContext('2d'); hx.setTransform(px,0,0,px,-v.x0*px,-v.y0*px);
+  const ink = document.createElement('canvas'); ink.width = W; ink.height = H;
+  const ix = ink.getContext('2d'); ix.setTransform(px,0,0,px,-v.x0*px,-v.y0*px);
+  for(const st of (S.strokes||[])){
+    if(st.tool === 'highlighter') paintStroke(hx, st); else paintStroke(ix, st);
+  }
+  if(tok !== viewTok) return;
+  ctx.drawImage(base, 0, 0);
+  ctx.globalAlpha = dark ? .34 : .42;
+  ctx.globalCompositeOperation = dark ? 'screen' : 'multiply';
+  ctx.drawImage(hl, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(ink, 0, 0);
+  if(S.sel && S.sel.length){ drawLassoOverlay(ctx, v, px); }
+}
+
+function drawLassoOverlay(ctx, v, px){
+  try{
+    const b = selBounds();
+    if(!b) return;
+    ctx.save();
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.strokeStyle = 'rgba(201,111,74,.9)';
+    ctx.setLineDash([6,4]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect((b.x0 - v.x0)*px, (b.y0 - v.y0)*px, (b.x1-b.x0)*px, (b.y1-b.y0)*px);
+    ctx.restore();
+  }catch(e){}
 }
 
 function updatePager(){
@@ -530,9 +643,10 @@ function redrawAll(){
   if(S.zoomOn) queueZoomRender();
 }
 function pagePoint(ev){
-  const r = cv.ink.getBoundingClientRect();
-  return [ (ev.clientX - r.left) * (cv.ink.width / r.width),
-           (ev.clientY - r.top) * (cv.ink.height / r.height) ];
+  const v = viewRect();
+  const r = v.st;
+  return [ v.x0 + (ev.clientX - r.left) / v.s,
+           v.y0 + (ev.clientY - r.top) / v.s ];
 }
 function pressureOf(ev){
   if(ev.pointerType === 'pen' && ev.pressure > 0) return clamp(.4 + ev.pressure, .4, 1.4);
@@ -563,6 +677,7 @@ function moveTo(p, pressure){
   const pt = [p[0], p[1], w];
   st.pts.push(pt);
   drawSeg(layerFor(st).getContext('2d'), last, pt, st.color, w, st.style);
+  queueView();
   if(S.zoomOn) queueZoomRender();
 }
 function finishStroke(){
@@ -996,7 +1111,7 @@ function startStickerDrag(ev){
     const halfW = sk.size*0.75, halfH = sk.size*0.6;
     if(Math.abs(p[0]-sk.x) < halfW && Math.abs(p[1]-sk.y) < halfH){
       S.dragSt = {sk, dx: sk.x - p[0], dy: sk.y - p[1]};
-      cv.ink.setPointerCapture(ev.pointerId);
+      cv.view.setPointerCapture(ev.pointerId);
       activePointer = ev.pointerId;
       return true;
     }
@@ -1165,6 +1280,7 @@ async function insertPhotoOnPage(file){
     S.tool = 'sticker';
     setToolUI();
     drawStickers();
+    queueView();
     scheduleSave();
     toast('الصورة نزلت على الصفحة، اسحبها لمكانها واكتب فوقها');
   }catch(e){
@@ -1360,7 +1476,7 @@ function redrawAllWith(extra){
   if(S.sel && S.sel.length) paintSelection(ictx);
   if(S.zoomOn) queueZoomRender();
 }
-function redrawAll(){ redrawAllWith(null); }
+function redrawAll(){ redrawAllWith(null); queueView(); }
 
 function drawLassoPath(){
   if(!cur || !cur.lasso) return;
@@ -1384,7 +1500,7 @@ window.PALM = PALM;
 function abortStroke(){
   if(cur && cur.stroke){
     const i = S.strokes.indexOf(cur.stroke);
-    if(i >= 0 && cur.stroke.pts.length < 6) S.strokes.splice(i,1);
+    if(i >= 0) S.strokes.splice(i,1);
   }
   cur = null; activePointer = null;
   try{ redrawAll(); }catch(e){}
@@ -1403,8 +1519,42 @@ function palmVerdict(ev){
   PALM.lastTouchAt = now;
   return 'ok';
 }
+/* ===== تكبير بالإصبعين وتحريك الصفحة ===== */
+const G = {pts:new Map(), active:false, d0:1, z0:1, p0:null, mid0:null};
+function gDist(){ const a=[...G.pts.values()]; if(a.length<2) return 1; return Math.hypot(a[0].x-a[1].x, a[0].y-a[1].y) || 1; }
+function gMid(){ const a=[...G.pts.values()]; if(a.length<2) return {x:0,y:0}; return {x:(a[0].x+a[1].x)/2, y:(a[0].y+a[1].y)/2}; }
+function screenToPage(cx, cy){
+  const v = viewRect();
+  return {x: v.x0 + (cx - v.st.left)/v.s, y: v.y0 + (cy - v.st.top)/v.s};
+}
+function gestureBegin(){
+  G.active = true;
+  G.d0 = gDist(); G.z0 = S.vz || 1;
+  G.mid0 = gMid();
+  G.p0 = screenToPage(G.mid0.x, G.mid0.y);
+}
+function gestureMove(){
+  if(!G.active || G.pts.size < 2 || !G.p0) return;
+  const v = viewRect();
+  const scale = gDist() / (G.d0 || 1);
+  S.vz = clamp((G.z0 || 1) * scale, 1, 8);
+  const mid = gMid();
+  const s2 = (S.baseScale || 0.25) * S.vz;
+  S.vx = G.p0.x - (mid.x - v.st.left - v.st.width/2) / s2;
+  S.vy = G.p0.y - (mid.y - v.st.top - v.st.height/2) / s2;
+  fitPage();
+}
+function gestureEnd(){
+  G.pts.clear();
+  G.active = false;
+  G.p0 = null;
+}
 function onInkDown(ev){
   if(!S.page || S.trMode) return;
+  if(ev.pointerType === 'touch'){
+    G.pts.set(ev.pointerId, {x:ev.clientX, y:ev.clientY});
+    if(G.pts.size >= 2){ abortStroke(); gestureBegin(); return; }
+  }
   if(palmVerdict(ev) === 'no') return;
   if(activePointer !== null) return;
   if(S.zoomOn){
@@ -1424,31 +1574,35 @@ function onInkDown(ev){
       const b = selBounds();
       if(b && p[0] >= b.x0 && p[0] <= b.x1 && p[1] >= b.y0 && p[1] <= b.y1){
         activePointer = ev.pointerId;
-        cv.ink.setPointerCapture(ev.pointerId);
+        cv.view.setPointerCapture(ev.pointerId);
         cur = {move:{start:p, items:S.sel.map(s=>({s, pts:s.pts.map(q=>[q[0],q[1],q[2]])}))}};
         return;
       }
     }
     S.sel = [];
     activePointer = ev.pointerId;
-    cv.ink.setPointerCapture(ev.pointerId);
+    cv.view.setPointerCapture(ev.pointerId);
     cur = {lasso:[p]};
     return;
   }
   if(S.tool === 'shape'){
     activePointer = ev.pointerId;
-    cv.ink.setPointerCapture(ev.pointerId);
+    cv.view.setPointerCapture(ev.pointerId);
     const p = pagePoint(ev);
     cur = {shape:{tool:'shape', shape:shapeDef, color:S.color, size:penWidth(), style:S.style, a:p, b:p, pts:[]}};
     return;
   }
   ev.preventDefault();
   activePointer = ev.pointerId;
-  cv.ink.setPointerCapture(ev.pointerId);
+  cv.view.setPointerCapture(ev.pointerId);
   beginAt(pagePoint(ev), pressureOf(ev));
 }
 
 function onInkMove(ev){
+  if(G.pts.has(ev.pointerId)){
+    G.pts.set(ev.pointerId, {x:ev.clientX, y:ev.clientY});
+    if(G.active){ gestureMove(); return; }
+  }
   if(activePointer !== ev.pointerId) return;
   if(S.zoomOn){
     const p = pagePoint(ev);
@@ -1491,6 +1645,10 @@ function onInkMove(ev){
 }
 
 function onInkUp(ev){
+  if(G.pts.has(ev.pointerId)){
+    G.pts.delete(ev.pointerId);
+    if(G.pts.size < 2 && G.active) gestureEnd();
+  }
   if((ev.pointerType || '') === 'pen'){ PALM.penDown = false; PALM.lastPenAt = performance.now(); }
   if(activePointer !== ev.pointerId) return;
   activePointer = null;
@@ -1889,12 +2047,25 @@ function wire(){
   cv.hl = $('cv-hl');
   cv.ink = $('cv-ink');
   cv.zoom = $('cv-zoom');
+  cv.view = $('cv-view');
 
-  cv.ink.addEventListener('pointerdown', onInkDown);
-  cv.ink.addEventListener('pointermove', onInkMove);
-  cv.ink.addEventListener('pointerup', onInkUp);
-  cv.ink.addEventListener('pointercancel', onInkUp);
-  cv.ink.addEventListener('pointerleave', (ev)=>{ if(activePointer === ev.pointerId) onInkUp(ev); });
+  cv.view.addEventListener('pointerdown', onInkDown);
+  cv.view.addEventListener('pointermove', onInkMove);
+  cv.view.addEventListener('pointerup', onInkUp);
+  cv.view.addEventListener('pointercancel', onInkUp);
+  cv.view.addEventListener('wheel', (ev)=>{
+    if(!S.page) return;
+    ev.preventDefault();
+    const v = viewRect();
+    const p = screenToPage(ev.clientX, ev.clientY);
+    const z = clamp((S.vz || 1) * Math.exp(-ev.deltaY * 0.0015), 1, 8);
+    S.vz = z;
+    const s2 = (S.baseScale || 0.25) * S.vz;
+    S.vx = p.x - (ev.clientX - v.st.left - v.st.width/2) / s2;
+    S.vy = p.y - (ev.clientY - v.st.top - v.st.height/2) / s2;
+    fitPage();
+  }, {passive:false});
+  cv.view.addEventListener('pointerleave', (ev)=>{ if(activePointer === ev.pointerId) onInkUp(ev); });
 
   cv.zoom.addEventListener('pointerdown', onZoomDown);
   cv.zoom.addEventListener('pointermove', onZoomMove);
@@ -2102,6 +2273,7 @@ function moveTo(p, pressure){
   const pt = [p[0], p[1], w];
   st.pts.push(pt);
   drawSeg(layerFor(st).getContext('2d'), last, pt, st.color, w, st.style);
+  queueView();
   if(S.zoomOn) queueZoomRender();
 }
 
@@ -2154,7 +2326,7 @@ function startStickerDrag(ev){
     const sk = S.stickers[i];
     if(Math.abs(p[0]-sk.x) < sk.size*0.8 && Math.abs(p[1]-sk.y) < sk.size*0.65){
       S.dragSt = {obj:sk, dx: sk.x-p[0], dy: sk.y-p[1]};
-      cv.ink.setPointerCapture(ev.pointerId);
+      cv.view.setPointerCapture(ev.pointerId);
       activePointer = ev.pointerId;
       return true;
     }
@@ -2164,7 +2336,7 @@ function startStickerDrag(ev){
     const im = ims[i];
     if(p[0] >= im.x && p[0] <= im.x+im.w && p[1] >= im.y && p[1] <= im.y+im.h){
       S.dragSt = {obj:im, dx: im.x-p[0], dy: im.y-p[1]};
-      cv.ink.setPointerCapture(ev.pointerId);
+      cv.view.setPointerCapture(ev.pointerId);
       activePointer = ev.pointerId;
       return true;
     }

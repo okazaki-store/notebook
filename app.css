@@ -325,3 +325,17 @@ body{
 .doc{position:relative}
 .doc::before{content:"";position:absolute;inset:6px auto 6px 0;width:7px;border-radius:12px 0 0 12px;background:linear-gradient(180deg,var(--cv1,#e8b9a3),var(--cv2,#d99b7f))}
 #zoom-level{cursor:pointer;font-weight:700}
+
+/* ===== عرض الصفحة بتكبير بالإصبعين ===== */
+#stage{position:relative;touch-action:none}
+#cv-view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;z-index:2}
+#page-wrap{position:absolute;left:0;top:0;will-change:transform}
+#page-wrap > canvas{display:none}
+#page-wrap #text-layer{visibility:visible;opacity:1}
+#text-layer, #text-layer span{color:transparent !important;background:transparent !important}
+#text-layer ::selection{background:rgba(201,111,74,.32) !important;color:transparent !important}
+.page-wrap{z-index:1}
+
+/* زر التكبير القديم اتشال من الشريط */
+#btn-zoom{display:none !important}
+#zoom-panel{display:none !important}

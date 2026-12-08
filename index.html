@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#f3eee2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="دفتر المذاكرة">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>دفتر المذاكرة</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- ============ المكتبة ============ -->
+<section id="library" class="screen">
+  <div class="lib-top">
+    <div class="lib-head">
+      <h1>دفتر المذاكرة</h1>
+      <p>محاضراتك وملاحظاتك كلها في مكان واحد</p>
+    </div>
+    <div class="lib-actions">
+      <label class="act act-main">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h5M10 17h5"/></svg>
+        <span>افتح ملف PDF</span>
+        <input id="file-pdf" type="file" accept="application/pdf,.pdf">
+      </label>
+      <label class="act">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3 2.5 3-3 5 4.5"/></svg>
+        <span>صورة</span>
+        <input id="file-photo" type="file" accept="image/*">
+      </label>
+      <button class="act" id="btn-blank" type="button">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>
+        <span>دفتر جديد</span>
+      </button>
+    </div>
+    <div class="folders" id="folders"></div>
+  </div>
+
+  <div class="lib-scroll">
+    <div id="doc-list" class="doc-list"></div>
+    <div id="lib-empty" class="empty">
+      <div class="empty-art">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="12" y="8" width="40" height="48" rx="3"/><path d="M20 20h24M20 28h24M20 36h14"/><path d="M44 40l6 6-9 9-6 1 1-6z"/></svg>
+      </div>
+      <p class="empty-title">لسه مفيش دفاتر هنا</p>
+      <p class="empty-sub">افتح ملف PDF من محاضراتك، أو ابدأ دفتر جديد واكتب فيه.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ الدفتر ============ -->
+<section id="reader" class="screen hidden">
+  <header class="rd-head">
+    <button id="btn-back" class="icon-btn" type="button" aria-label="رجوع للمكتبة">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+    </button>
+    <div class="rd-mid">
+      <div id="doc-title" class="rd-title">—</div>
+      <div id="save-state" class="save-state"><span class="dot"></span><span id="save-text">اتحفظ</span></div>
+    </div>
+    <div class="pager">
+      <button id="btn-prev" class="icon-btn" type="button" aria-label="الصفحة اللي قبلها">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <span id="page-label">1 من 1</span>
+      <button id="btn-next" class="icon-btn" type="button" aria-label="الصفحة اللي بعدها">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="stage" class="stage">
+    <div id="page-wrap" class="page-wrap">
+      <canvas id="cv-bg"></canvas>
+      <canvas id="cv-st"></canvas>
+      <canvas id="cv-hl"></canvas>
+      <canvas id="cv-ink"></canvas>
+      <div id="text-layer" class="text-layer"></div>
+      <div id="zoom-map" class="zoom-map hidden"></div>
+    </div>
+    <div id="loading" class="loading hidden"><span></span><em>بيفتح الصفحة…</em></div>
+  </div>
+
+  <div id="zoom-panel" class="zoom-panel hidden">
+    <canvas id="cv-zoom"></canvas>
+    <div class="zoom-hint">اكتب هنا في المربع، والكتابة بتنزل مكانها على الصفحة</div>
+    <div class="zoom-ctl">
+      <button id="zoom-out" type="button" aria-label="تكبير أقل">−</button>
+      <span id="zoom-level">4×</span>
+      <button id="zoom-in" type="button" aria-label="تكبير أكثر">+</button>
+    </div>
+  </div>
+
+  <div id="tr-bar" class="tr-bar hidden">
+    <div class="tr-row">
+      <input id="tr-input" type="text" placeholder="الكلمة أو الجملة اللي عايز معناها" autocomplete="off" dir="auto">
+      <button id="tr-go" type="button">ترجم</button>
+      <button id="tr-close" type="button" class="ghost" aria-label="إغلاق">×</button>
+    </div>
+    <div id="tr-out" class="tr-out" role="status"></div>
+  </div>
+
+  <div id="shelf" class="shelf hidden">
+    <div class="shelf-head"><span id="shelf-label">ستيكرز</span><button id="shelf-close" type="button" aria-label="إغلاق">×</button></div>
+    <div class="shelf-body" id="shelf-body"></div>
+  </div>
+
+  <div class="toolbar">
+    <div class="tb-row tb-main">
+      <div class="seg" id="tools">
+        <button type="button" data-tool="pen" class="on">قلم</button>
+        <button type="button" data-tool="highlighter">هايلايتر</button>
+        <button type="button" data-tool="eraser">ممحاة</button>
+        <button type="button" data-tool="lasso">لاسو</button>
+      </div>
+      <div class="sizes" id="sizes">
+        <button type="button" data-size="0" aria-label="قلم رفيع"><i style="width:5px;height:5px"></i></button>
+        <button type="button" data-size="1" class="on" aria-label="قلم وسط"><i style="width:8px;height:8px"></i></button>
+        <button type="button" data-size="2" aria-label="قلم عريض"><i style="width:12px;height:12px"></i></button>
+        <button type="button" data-size="3" aria-label="قلم عريض جدا"><i style="width:17px;height:17px"></i></button>
+      </div>
+      <button id="btn-style" class="tb-btn tb-style" type="button" aria-label="نوع الخط" title="نوع الخط">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="style-line" d="M3 12h18"/></svg>
+      </button>
+    </div>
+
+    <div class="tb-row colors" id="colors"></div>
+
+    <div class="tb-row tb-actions">
+      <button id="btn-shapes" class="tb-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="10" height="10" rx="1.5"/><circle cx="16" cy="16" r="5"/></svg>
+        <span>أشكال</span>
+      </button>
+      <button id="btn-stickers" class="tb-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.8-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.4l6.1-.8z"/></svg>
+        <span>ستيكرز</span>
+      </button>
+      <button id="btn-photo-page" class="tb-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3 2.5 3-3 5 4.5"/></svg>
+        <span>صورة</span>
+      </button>
+      <button id="btn-zoom" class="tb-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5M11 8.5v5M8.5 11h5"/></svg>
+        <span>تكبير</span>
+      </button>
+      <button id="btn-translate" class="tb-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M8 4v2c0 4-2.5 7-5 8"/><path d="M6 11c1.6 2.2 4 3.6 6.5 4"/><path d="M13 20l4-9 4 9M14.6 17h4.8"/></svg>
+        <span>ترجمة</span>
+      </button>
+      <button id="btn-paper" class="tb-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
+        <span>ورق</span>
+      </button>
+      <button id="btn-undo" class="tb-btn" type="button" aria-label="تراجع" title="تراجع">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5"/><path d="M4 12h9a5 5 0 0 1 0 10h-2"/></svg>
+      </button>
+      <button id="btn-redo" class="tb-btn" type="button" aria-label="إعادة" title="إعادة">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5"/><path d="M20 12h-9a5 5 0 0 0 0 10h2"/></svg>
+      </button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ عناصر مساعدة ============ -->
+<div id="sheet" class="sheet hidden">
+  <div class="sheet-body">
+    <div id="sheet-title" class="sheet-title">الدفتر</div>
+    <button id="sheet-rename" type="button">تغيير الاسم</button>
+    <button id="sheet-folder" type="button">انقل لمجلد</button>
+    <button id="sheet-add-photo" type="button">إضافة صورة للدفتر</button>
+    <button id="sheet-delete" type="button" class="danger">امسح الدفتر</button>
+    <button id="sheet-cancel" type="button" class="ghost">إلغاء</button>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div id="modal-title" class="modal-title">تغيير الاسم</div>
+    <input id="modal-input" type="text" autocomplete="off">
+    <div id="modal-list" class="modal-list"></div>
+    <div class="modal-actions">
+      <button id="modal-ok" type="button" class="primary">تم</button>
+      <button id="modal-cancel" type="button" class="ghost">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="vendor/pdf.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

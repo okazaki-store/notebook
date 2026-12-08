@@ -255,3 +255,51 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 
 .modal-list{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:42vh;overflow:auto}
 .modal-list button{border:0;background:var(--paper);border-radius:10px;padding:11px;font-size:13px;font-weight:600;text-align:right;color:var(--ink)}
+
+/* ---------------- لمسات الشكل ---------------- */
+:root{
+  --paper:#f7f1e6;
+  --paper-2:#efe6d5;
+  --card:#fffdf9;
+  --line:#e6dcc9;
+  --accent:#3d7a68;
+  --accent-soft:#e7efe9;
+  --ink:#26231e;
+}
+body{
+  background:
+    radial-gradient(120% 60% at 50% 0%, #fdf8ee 0%, #f7f1e6 45%, #f2ebdc 100%);
+}
+.lib-head h1{font-size:26px;letter-spacing:-.4px}
+.act{border-radius:16px;box-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 1px 2px rgba(90,74,44,.06)}
+.act-main{box-shadow:0 4px 12px rgba(61,122,104,.28)}
+.doc{border-radius:18px;box-shadow:0 1px 2px rgba(90,74,44,.06),0 6px 18px rgba(90,74,44,.05)}
+.doc-thumb{border-bottom:1px solid var(--line)}
+.doc-more{box-shadow:0 1px 3px rgba(90,74,44,.14)}
+.chip{border-radius:14px;box-shadow:0 1px 2px rgba(90,74,44,.05)}
+.rd-head{background:transparent;border-bottom:1px solid rgba(230,220,201,.8)}
+.icon-btn{border-radius:12px;background:rgba(255,255,255,.65);border:1px solid rgba(230,220,201,.9);width:32px;height:32px}
+.icon-btn:active{background:#fff}
+.stage{background:transparent}
+.page-wrap{border-radius:6px;box-shadow:0 2px 4px rgba(80,64,38,.10),0 14px 34px rgba(80,64,38,.12)}
+.toolbar{
+  background:rgba(255,253,249,.94);
+  border-top:1px solid var(--line);
+  border-radius:22px 22px 0 0;
+  box-shadow:0 -6px 20px rgba(90,74,44,.07);
+  padding-top:9px;
+}
+.seg{background:var(--paper-2);border-radius:13px;padding:3px}
+.seg button{border-radius:10px;padding:7px 10px}
+.seg button.on{background:#fff;box-shadow:0 1px 3px rgba(90,74,44,.16);color:var(--accent)}
+.sizes button{width:28px;height:28px;border-radius:9px}
+.tb-btn{border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(90,74,44,.07)}
+.tb-btn.on{background:var(--accent-soft);box-shadow:none}
+.sw{box-shadow:inset 0 0 0 1px rgba(60,48,28,.10),0 1px 2px rgba(90,74,44,.10)}
+.sw.on{box-shadow:inset 0 0 0 2px #fff,0 0 0 2px var(--ink)}
+.shelf{background:rgba(255,253,249,.97);border-top:1px solid var(--line);border-radius:18px 18px 0 0}
+.shelf-item{border-radius:14px;box-shadow:0 1px 2px rgba(90,74,44,.06)}
+.zoom-panel{border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -6px 18px rgba(90,74,44,.08)}
+.tr-bar{border-radius:16px 16px 0 0;border-top:1px solid var(--line)}
+.empty-art{color:#d9cbb2}
+.empty-title{font-size:16px}

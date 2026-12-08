@@ -279,6 +279,8 @@ async function goPage(i){
   $('loading').classList.add('hidden');
   S.doc.lastPage = i;
   dbPut('docs', S.doc);
+  clearTimeout(window.__thumbT);
+  window.__thumbT = setTimeout(()=>{ if(S.page) makeThumb(); }, 1600);
 }
 
 async function drawBackground(){

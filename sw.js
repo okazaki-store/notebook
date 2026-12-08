@@ -1,4 +1,4 @@
-const VERSION = 'daftar-v7';
+const VERSION = 'daftar-v8';
 const ASSETS = [
   './',
   './index.html',
@@ -40,6 +40,19 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // الصفحة نفسها: هات الجديد من الشبكة الأول، ولو مفيش شبكة استعمل المحفوظ
+  if (req.mode === 'navigate'){
+    e.respondWith(
+      fetch(req).then((res) => {
+        if (res && res.ok){
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put('./index.html', copy)).catch(() => {});
+        }
+        return res;
+      }).catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
   e.respondWith(
     caches.match(req, {ignoreSearch: true}).then((hit) => {
       if (hit) return hit;

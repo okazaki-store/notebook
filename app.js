@@ -1640,6 +1640,7 @@ async function buildTextLayer(){
 function setTranslateMode(on){
   S.trMode = !!on;
   $('text-layer').classList.toggle('on', S.trMode);
+  document.body.classList.toggle('tr-mode', S.trMode);
   $('tr-bar').classList.toggle('hidden', !S.trMode);
   $('btn-translate').classList.toggle('on', S.trMode);
   if(S.trMode){
@@ -2483,7 +2484,16 @@ async function init(){
     if(navigator.storage && navigator.storage.persist) navigator.storage.persist();
   }catch(e){}
   if('serviceWorker' in navigator && location.protocol === 'https:'){
-    navigator.serviceWorker.register('sw.js').catch(()=>{});
+    const hadController = !!navigator.serviceWorker.controller;
+    let swapped = false;
+    navigator.serviceWorker.addEventListener('controllerchange', ()=>{
+      if(!hadController || swapped) return;
+      swapped = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then((reg)=>{
+      reg.update().catch(()=>{});
+    }).catch(()=>{});
   }
 }
 

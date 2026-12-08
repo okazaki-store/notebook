@@ -35,6 +35,10 @@
         <span>صورة</span>
         <input id="file-photo" type="file" accept="image/*">
       </label>
+      <button class="act" id="btn-backup" type="button">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10"/><path d="M8 10l4 4 4-4"/><path d="M4 16v3h16v-3"/></svg>
+        <span>نسخة احتياطية</span>
+      </button>
       <button class="act" id="btn-blank" type="button">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>
         <span>دفتر جديد</span>
@@ -179,8 +183,21 @@
     <button id="sheet-rename" type="button">تغيير الاسم</button>
     <button id="sheet-folder" type="button">انقل لمجلد</button>
     <button id="sheet-add-photo" type="button">إضافة صورة للدفتر</button>
+    <button id="sheet-export" type="button">صدّر الدفتر PDF</button>
     <button id="sheet-delete" type="button" class="danger">امسح الدفتر</button>
     <button id="sheet-cancel" type="button" class="ghost">إلغاء</button>
+  </div>
+</div>
+
+<div id="bk-sheet" class="sheet hidden">
+  <div class="sheet-body">
+    <div class="sheet-title">نسخة احتياطية</div>
+    <p class="sheet-note">النسخة بتحفظ كل الدفاتر في ملف واحد على تليفونك. لو مساحة المتصفح اتفرّغت يوم، ترجّعي الملف ده وكل حاجة ترجع.</p>
+    <button id="bk-save" type="button">احفظي نسخة من كل الدفاتر</button>
+    <label id="bk-pick" class="bk-label" for="bk-file">استرجعي نسخة من ملف
+      <input id="bk-file" type="file" accept=".json,application/json">
+    </label>
+    <button id="bk-close" type="button" class="ghost">تمام</button>
   </div>
 </div>
 

@@ -514,6 +514,192 @@ function drawLassoOverlay(ctx, v, px){
 }
 
 /* ===== إدارة صفحات الدفتر ===== */
+/* ===== نسخة احتياطية ===== */
+function abToB64(ab){
+  const bytes = new Uint8Array(ab);
+  let bin = '';
+  const step = 8192;
+  for(let i=0;i<bytes.length;i+=step) bin += String.fromCharCode.apply(null, bytes.subarray(i, i+step));
+  return btoa(bin);
+}
+function b64ToAb(b64){
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+async function exportBackup(){
+  toast('بنجهّز النسخة…');
+  try{
+    const [docs, pages, blobs, folders] = await Promise.all([dbAll('docs'), dbAll('pages'), dbAll('blobs'), dbAll('folders')]);
+    const pack = {
+      app: 'daftar', v: 1, at: new Date().toISOString(),
+      docs: docs.filter(d => !d.thumb || true).map(d => { const c = Object.assign({}, d); delete c.thumb; return c; }),
+      pages, folders,
+      blobs: blobs.map(b => ({id: b.id, type: b.type || '', data: abToB64(b.data)}))
+    };
+    const blob = new Blob([JSON.stringify(pack)], {type:'application/json'});
+    const d = new Date();
+    const stamp = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'نسخة احتياطية ' + stamp + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 20000);
+    toast('النسخة نزلت في التنزيلات');
+  }catch(e){ console.error(e); toast('مش قادرة أجهّز النسخة'); }
+}
+async function importBackup(file){
+  toast('بنرجّع النسخة…');
+  try{
+    const pack = JSON.parse(await file.text());
+    if(!pack || pack.app !== 'daftar' || !pack.docs){ toast('الملف ده مش نسخة من التطبيق'); return; }
+    for(const b of (pack.blobs||[])){
+      const have = await dbGet('blobs', b.id);
+      if(!have) await dbPut('blobs', {id: b.id, type: b.type || 'application/octet-stream', data: b64ToAb(b.data)});
+    }
+    for(const p of (pack.pages||[])){ const have = await dbGet('pages', p.pid); if(!have) await dbPut('pages', p); }
+    for(const f of (pack.folders||[])){ const have = await dbGet('folders', f.id); if(!have) await dbPut('folders', f); }
+    let added = 0;
+    for(const d of (pack.docs||[])){
+      const have = await dbGet('docs', d.id);
+      if(!have){ await dbPut('docs', d); added++; }
+    }
+    await renderLibrary();
+    toast(added ? 'رجعت ' + added + ' دفتر' : 'كل الدفاتر موجودة بالفعل');
+  }catch(e){ console.error(e); toast('الملف مش راضي يتقرأ'); }
+}
+
+/* ===== تصدير الدفتر PDF ===== */
+async function pageToCanvas(rec, targetW){
+  const scale = targetW / rec.w;
+  const w = Math.round(rec.w * scale), h = Math.round(rec.h * scale);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0,0,w,h);
+  if(rec.kind === 'pdf' && S.pdf){
+    try{
+      const pg = await S.pdf.getPage(rec.src + 1);
+      const v0 = pg.getViewport({scale:1});
+      const vp = pg.getViewport({scale: (w / v0.width)});
+      const off = document.createElement('canvas');
+      off.width = Math.max(1, Math.ceil(vp.width));
+      off.height = Math.max(1, Math.ceil(vp.height));
+      await pg.render({canvasContext: off.getContext('2d'), viewport: vp}).promise;
+      g.drawImage(off, 0, 0, w, h);
+    }catch(e){ console.error(e); }
+  }else if(rec.kind === 'photo' && rec.blobId){
+    const brec = await dbGet('blobs', rec.blobId);
+    const im = brec ? await loadImage(blobOf(brec)) : null;
+    if(im) g.drawImage(im, 0, 0, w, h);
+  }else{
+    g.save(); g.scale(scale, scale);
+    drawPaper(g, rec);
+    g.restore();
+  }
+  g.save(); g.scale(scale, scale);
+  for(const im of (rec.images||[])){
+    let img = imgCache.get(im.blobId);
+    if(!img){
+      const b = await dbGet('blobs', im.blobId);
+      if(b){ try{ img = await loadImage(blobOf(b)); imgCache.set(im.blobId, img); }catch(e){} }
+    }
+    if(img) g.drawImage(img, im.x, im.y, im.w, im.h);
+  }
+  for(const sk of (rec.stickers||[])) drawSticker(g, sk, sk.x, sk.y, sk.size);
+  g.restore();
+  const hl = document.createElement('canvas'); hl.width = w; hl.height = h;
+  const hx = hl.getContext('2d'); hx.save(); hx.scale(scale, scale);
+  const ink = document.createElement('canvas'); ink.width = w; ink.height = h;
+  const ix = ink.getContext('2d'); ix.save(); ix.scale(scale, scale);
+  for(const st of (rec.strokes||[])){
+    if(st.tool === 'highlighter') paintStroke(hx, st); else paintStroke(ix, st);
+  }
+  const dark = isDarkTint(rec.tint || 'white');
+  g.globalAlpha = dark ? .34 : .42;
+  g.globalCompositeOperation = dark ? 'screen' : 'multiply';
+  g.drawImage(hl, 0, 0);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  g.drawImage(ink, 0, 0);
+  return c;
+}
+
+function jpegBytes(canvas){
+  return new Promise(res => canvas.toBlob(async (blob)=>{
+    const buf = await blob.arrayBuffer();
+    res(new Uint8Array(buf));
+  }, 'image/jpeg', 0.85));
+}
+
+function buildPdf(pages){   /* pages: [{jpeg:Uint8Array, w, h}] */
+  const enc = new TextEncoder();
+  const parts = [];
+  let len = 0;
+  const put = (x) => { const b = (typeof x === 'string') ? enc.encode(x) : x; parts.push(b); len += b.length; return b.length; };
+  const offsets = [0];
+  const obj = (n, body) => { offsets[n] = len; put(n + ' 0 obj\n'); put(body); put('\nendobj\n'); };
+  put('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const n = pages.length;
+  const kids = [];
+  let num = 3;
+  for(let i=0;i<n;i++){ kids.push(num + ' 0 R'); num += 3; }
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>');
+  num = 3;
+  for(const pg of pages){
+    const pw = 595, ph = Math.round(595 * pg.h / pg.w);
+    const pageNum = num, imgNum = num + 1, cntNum = num + 2;
+    obj(pageNum, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pw + ' ' + ph + '] /Resources << /XObject << /Im0 ' + imgNum + ' 0 R >> >> /Contents ' + cntNum + ' 0 R >>');
+    offsets[imgNum] = len;
+    put(imgNum + ' 0 obj\n');
+    put('<< /Type /XObject /Subtype /Image /Width ' + pg.w + ' /Height ' + pg.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.jpeg.length + ' >>\nstream\n');
+    put(pg.jpeg);
+    put('\nendstream\nendobj\n');
+    const cs = 'q ' + pw + ' 0 0 ' + ph + ' 0 0 cm /Im0 Do Q';
+    obj(cntNum, '<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream');
+    num += 3;
+  }
+  const xrefPos = len;
+  let xref = 'xref\n0 ' + (num) + '\n0000000000 65535 f \n';
+  for(let i=1;i<num;i++){
+    const o = String(offsets[i] || 0).padStart(10, '0');
+    xref += o + ' 00000 n \n';
+  }
+  put(xref);
+  put('trailer\n<< /Size ' + num + ' /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF\n');
+  const out = new Uint8Array(len);
+  let p = 0;
+  for(const b of parts){ out.set(b, p); p += b.length; }
+  return out;
+}
+
+async function exportDocPdf(){
+  if(!S.doc) return;
+  toast('بنجهّز الـ PDF…');
+  try{
+    const pages = [];
+    for(const pid of S.doc.order){
+      const rec = await dbGet('pages', pid);
+      if(!rec) continue;
+      rec.strokes = rec.strokes || []; rec.stickers = rec.stickers || []; rec.images = rec.images || [];
+      const c = await pageToCanvas(rec, 1240);
+      const jpeg = await jpegBytes(c);
+      pages.push({jpeg, w: c.width, h: c.height});
+    }
+    if(!pages.length){ toast('مفيش صفحات تتصدّر'); return; }
+    const bytes = buildPdf(pages);
+    const blob = new Blob([bytes], {type:'application/pdf'});
+    const name = (S.doc.title || 'notebook').replace(/[\\/:*?"<>|]+/g, ' ') + '.pdf';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 20000);
+    toast('الـ PDF جاهز في التنزيلات');
+  }catch(e){ console.error(e); toast('التصدير مش راضي يكمّل'); }
+}
+
 function newPid(){ return S.doc.id + '#' + Date.now().toString(36) + Math.random().toString(36).slice(2,5); }
 async function addBlankPageAfter(){
   if(!S.doc) return;
@@ -2231,6 +2417,19 @@ function wire(){
   $('sheet-add-photo').addEventListener('click', ()=>{
     closeSheet();
     pickFile('image/*', addPhotoToDoc);
+  });
+  $('btn-backup').addEventListener('click', ()=>{ $('bk-sheet').classList.remove('hidden'); });
+  $('bk-close').addEventListener('click', ()=>{ $('bk-sheet').classList.add('hidden'); });
+  $('bk-save').addEventListener('click', exportBackup);
+  $('bk-file').addEventListener('change', async (e)=>{ const f = e.target.files && e.target.files[0]; e.target.value = ''; if(f) await importBackup(f); });
+  $('sheet-export').addEventListener('click', async ()=>{
+    const id = sheetId;
+    $('sheet').classList.add('hidden');
+    if(!S.doc && id){
+      await openDoc(id);
+      for(let i=0;i<25 && !S.pdf && S.doc && S.doc.kind === 'pdf';i++) await new Promise(r=>setTimeout(r,200));
+    }
+    await exportDocPdf();
   });
   $('sheet-delete').addEventListener('click', ()=>{
     const id = sheetId;

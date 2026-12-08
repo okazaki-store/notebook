@@ -513,6 +513,64 @@ function drawLassoOverlay(ctx, v, px){
   }catch(e){}
 }
 
+/* ===== إدارة صفحات الدفتر ===== */
+function newPid(){ return S.doc.id + '#' + Date.now().toString(36) + Math.random().toString(36).slice(2,5); }
+async function addBlankPageAfter(){
+  if(!S.doc) return;
+  const pid = newPid();
+  const paper = (S.page && S.page.paper === 'image') ? 'image' : ((S.page && S.page.paper) || S.doc.paper || 'lined');
+  const tint = (S.page && S.page.tint) || S.doc.tint || 'white';
+  const rec = {pid, docId:S.doc.id, kind:'blank', src:0, w:CANON_W, h:Math.round(CANON_W*1.4142),
+               strokes:[], stickers:[], images:[], paper, tint};
+  await dbPut('pages', rec);
+  const at = S.pageIdx + 1;
+  S.doc.order.splice(at, 0, pid);
+  S.doc.updatedAt = Date.now();
+  await dbPut('docs', S.doc);
+  await goPage(at);
+  updatePager();
+  toast('صفحة فاضية اتضافت');
+}
+async function duplicatePage(){
+  if(!S.doc || !S.page) return;
+  const copy = JSON.parse(JSON.stringify(S.page));
+  copy.pid = newPid();
+  copy.docId = S.doc.id;
+  if(copy.images && copy.images.length) copy.images = copy.images.map(im=>Object.assign({}, im, {id:uid()}));
+  await dbPut('pages', copy);
+  const at = S.pageIdx + 1;
+  S.doc.order.splice(at, 0, copy.pid);
+  S.doc.updatedAt = Date.now();
+  await dbPut('docs', S.doc);
+  await goPage(at);
+  updatePager();
+  toast('الصفحة اتنسخت');
+}
+async function deletePage(){
+  if(!S.doc || !S.page) return;
+  if(S.doc.order.length <= 1){ toast('لازم تفضل صفحة واحدة على الأقل'); return; }
+  const pid = S.doc.order[S.pageIdx];
+  await dbDel('pages', pid);
+  S.doc.order.splice(S.pageIdx, 1);
+  S.doc.updatedAt = Date.now();
+  await dbPut('docs', S.doc);
+  await goPage(Math.max(0, S.pageIdx - 1));
+  updatePager();
+  toast('الصفحة اتمسحت');
+}
+async function movePage(dir){
+  if(!S.doc) return;
+  const i = S.pageIdx, j = i + dir;
+  if(j < 0 || j >= S.doc.order.length) return;
+  const a = S.doc.order;
+  const t = a[i]; a[i] = a[j]; a[j] = t;
+  S.doc.updatedAt = Date.now();
+  await dbPut('docs', S.doc);
+  await goPage(j);
+  updatePager();
+  toast('الصفحة اتحركت');
+}
+
 function updatePager(){
   const n = S.doc ? S.doc.order.length : 1;
   $('page-label').textContent = (S.pageIdx+1) + ' من ' + n;
@@ -2111,6 +2169,13 @@ function wire(){
   $('btn-back').addEventListener('click', backToLibrary);
   $('btn-prev').addEventListener('click', ()=>{ saveNow(); goPage(S.pageIdx - 1); });
   $('btn-next').addEventListener('click', ()=>{ saveNow(); goPage(S.pageIdx + 1); });
+  $('btn-pages').addEventListener('click', ()=>{ saveNow(); $('page-sheet').classList.remove('hidden'); });
+  $('pg-cancel').addEventListener('click', ()=>{ $('page-sheet').classList.add('hidden'); });
+  $('pg-add').addEventListener('click', async ()=>{ $('page-sheet').classList.add('hidden'); await addBlankPageAfter(); });
+  $('pg-dup').addEventListener('click', async ()=>{ $('page-sheet').classList.add('hidden'); await duplicatePage(); });
+  $('pg-del').addEventListener('click', async ()=>{ $('page-sheet').classList.add('hidden'); await deletePage(); });
+  $('pg-move-back').addEventListener('click', async ()=>{ $('page-sheet').classList.add('hidden'); await movePage(-1); });
+  $('pg-move-fwd').addEventListener('click', async ()=>{ $('page-sheet').classList.add('hidden'); await movePage(1); });
 
   $('file-pdf').addEventListener('change', (ev)=>{
     const f = ev.target.files && ev.target.files[0];

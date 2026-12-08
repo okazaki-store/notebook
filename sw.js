@@ -1,4 +1,4 @@
-const VERSION = 'daftar-v2';
+const VERSION = 'daftar-v3';
 const ASSETS = [
   './',
   './index.html',

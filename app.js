@@ -1632,7 +1632,7 @@ const TINTS = [
   {key:'mint',  label:'نعناعي',bg:'#eef8f2', line:'#d3e8db'},
   {key:'sky',   label:'سماوي', bg:'#eef4fc', line:'#d5e2f3'},
   {key:'sand',  label:'رملي',  bg:'#f8f2e7', line:'#e6dbc7'},
-  {key:'dark',  label:'أسود',  bg:'#1c1c20', line:'#3b3b44'}
+  {key:'dark',  label:'أسود',  bg:'#1c1c20', line:'#4d4d5a'}
 ];
 const COVERS = [
   {key:'clay',   label:'طيني',   c1:'#e8b9a3', c2:'#d99b7f'},
@@ -1846,6 +1846,7 @@ function openNewNotebook(){
   mine.innerHTML = '<span class="np-prev np-prev-mine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 15l4-4 3 3 3-4 6 6"/><circle cx="9" cy="9" r="1.4"/></svg></span><span class="np-cap">ورق من عندي</span>';
   mine.addEventListener('click', ()=>{
     pickFile('image/*', async (file)=>{
+      closeModal();
       await newBlankDoc({paper:'image', tint:pickedTint, cover:pickedCover, title:nameInp.value, paperFile:file});
     });
   });
